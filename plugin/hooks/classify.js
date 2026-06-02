@@ -37,6 +37,14 @@ function tierOf(modelId) {
 function detectConfiguredTier(data) {
   const cwd = data.cwd || process.cwd();
   const configDirs = [];
+
+  // Most reliable source: this hook always lives under <configDir>/plugins/cache/...
+  // so __dirname yields the active config dir with no dependency on env vars or
+  // transcript_path, both of which are unavailable on the first prompt of a session.
+  const here = __dirname.replace(/\\/g, '/');
+  const pi = here.indexOf('/plugins/');
+  if (pi !== -1) configDirs.push(here.slice(0, pi));
+
   const tp = data.transcript_path;
   if (tp) {
     const idx = tp.replace(/\\/g, '/').indexOf('/projects/');
