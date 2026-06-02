@@ -10,6 +10,43 @@
 // Output: { "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": "[ROUTE:MODEL] ..." } }
 
 const { spawnSync } = require('child_process');
+const fs = require('fs');
+
+const RANK = { haiku: 1, sonnet: 2, opus: 3 };
+
+function tierOf(modelId) {
+  const m = (modelId || '').toLowerCase();
+  if (m.includes('haiku')) return 'haiku';
+  if (m.includes('opus')) return 'opus';
+  if (m.includes('sonnet')) return 'sonnet';
+  return null;
+}
+
+// Detect the model the session is CURRENTLY running on — treated as the base.
+// Priority: explicit model on the hook payload → last assistant turn in the
+// transcript (reflects /model switches) → null (caller defaults to sonnet).
+function detectBaseTier(data) {
+  const direct = tierOf(data.model || data.model_id || (data.model_info && data.model_info.id));
+  if (direct) return direct;
+
+  const tp = data.transcript_path;
+  if (tp) {
+    try {
+      const text = fs.readFileSync(tp, 'utf8');
+      const lines = text.split('\n');
+      for (let i = lines.length - 1; i >= 0 && i >= lines.length - 400; i--) {
+        const line = lines[i].trim();
+        if (!line || line.indexOf('"model"') === -1) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch (e) { continue; }
+        if (obj.type !== 'assistant') continue;
+        const t = tierOf((obj.message && obj.message.model) || obj.model);
+        if (t) return t;
+      }
+    } catch (e) { /* unreadable / locked → fall through */ }
+  }
+  return null;
+}
 
 const chunks = [];
 process.stdin.setEncoding('utf8');
@@ -54,8 +91,9 @@ function classify(lower, len) {
 
 function run(raw) {
   let prompt = '';
+  let data = {};
   try {
-    const data = JSON.parse(raw);
+    data = JSON.parse(raw);
     prompt = data.prompt || data.user_prompt || data.message || '';
   } catch (e) {}
 
@@ -108,11 +146,23 @@ function run(raw) {
     }
   }
 
-  const model = tier === 'haiku' ? 'haiku' : tier === 'opus' ? 'opus' : 'sonnet';
+  const route = tier === 'haiku' ? 'haiku' : tier === 'opus' ? 'opus' : 'sonnet';
+  const base = detectBaseTier(data) || 'sonnet';
+
+  // Decide the action relative to the CURRENT (base) model, not a fixed Sonnet assumption.
+  let directive;
+  if (route === base) {
+    directive = `on base (${base}) — answer directly, do NOT delegate`;
+  } else if (RANK[route] < RANK[base]) {
+    directive = `cheaper than base (${base}) — OPTIONAL: delegate to Agent(model="${route}") if the task is self-contained, else answer directly`;
+  } else {
+    directive = `more capable than base (${base}) — delegate this turn to Agent(model="${route}")`;
+  }
+
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'UserPromptSubmit',
-      additionalContext: `[ROUTE:${model.toUpperCase()}] (classifier: ${reason})`
+      additionalContext: `[ROUTE:${route.toUpperCase()}] [BASE:${base.toUpperCase()}] (classifier: ${reason}) — ${directive}`
     }
   }));
 }

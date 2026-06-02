@@ -1,16 +1,21 @@
 # Smart Model Router — Routing Protocol
 
-A `UserPromptSubmit` hook classifies every prompt and injects a `[ROUTE:*]` tag into your context via `additionalContext`. You **must** honour these tags by delegating to the appropriate model tier.
+A `UserPromptSubmit` hook classifies every prompt and injects two tags into your context via `additionalContext`:
 
-## Routing table
+- `[ROUTE:X]` — the **ideal tier** for this task (HAIKU / SONNET / OPUS).
+- `[BASE:Y]` — the model the session is **currently running on**, detected live (it follows `/model` switches). This is your base/default; route decisions are made **relative to it**, not to a fixed assumption.
 
-| Tag injected | Action |
-|--------------|--------|
-| `[ROUTE:HAIKU]` | Delegate the entire task to `Agent(model="haiku")`. Present the result cleanly to the user — do not dump raw agent output. |
-| `[ROUTE:SONNET]` | Answer directly (you are Sonnet by default). Spawn `Agent(model="haiku")` only for background file searches. |
-| `[ROUTE:OPUS]` | Spawn `Agent(model="opus")` for the full response. Present the result cleanly to the user — do not dump raw agent output. |
+The hook also appends a short directive computed from `ROUTE` vs `BASE`. Honour it.
 
-## When each model is used
+## Decision rules (relative to BASE)
+
+1. **`ROUTE == BASE`** → answer directly on the current model. Do **not** delegate.
+2. **`ROUTE` cheaper than `BASE`** (e.g. `[ROUTE:HAIKU] [BASE:OPUS]`) → *optional* cost saver: if the task is self-contained (a lookup, search, `ls`/`cat`/`grep`, one-shot explain), delegate it with `Agent(model="<route>", prompt=<original_user_prompt>)` and present the result cleanly. If it needs this conversation's context, just answer directly — don't force a lossy handoff.
+3. **`ROUTE` more capable than `BASE`** (e.g. `[ROUTE:OPUS] [BASE:SONNET]`) → delegate this turn with `Agent(model="<route>", prompt=<original_user_prompt>)` for the higher-capability response, then present it cleanly (formatted markdown, no raw agent metadata).
+
+Tier ordering: `haiku < sonnet < opus`.
+
+## What each tier is for
 
 - **Haiku** — lookups, file searches, `ls`/`cat`/`grep`, short factual questions
 - **Sonnet** — ALL implementation work: coding, debugging, writing tests, refactoring, migrations, edits (even large multi-file ones)
@@ -18,9 +23,8 @@ A `UserPromptSubmit` hook classifies every prompt and injects a `[ROUTE:*]` tag 
 
 ## Rules
 
-1. If the injected tag says HAIKU: do not reason yourself — immediately delegate with `Agent(model="haiku", prompt=<original_user_prompt>)` and present the result cleanly to the user (formatted markdown, no raw agent metadata).
-2. If the injected tag says OPUS: spawn `Agent(model="opus", prompt=<original_user_prompt>)` and present the result cleanly to the user (formatted markdown, no raw agent metadata).
-3. If the injected tag says SONNET (or is absent): respond directly as normal.
-4. Never mention the `[ROUTE:*]` tag to the user unless they ask about routing.
-5. If the user explicitly says "use haiku/sonnet/opus" in their prompt, that overrides the tag.
-6. **Opus is never used for implementation tasks**, even very large ones — those go to Sonnet.
+1. Treat `[BASE:Y]` as the default model. The whole point: whatever model the user is on **is** the baseline — routing only moves *off* it when the directive says so.
+2. **Delegation loses this conversation's context.** Prefer answering inline when continuity matters (multi-step work, ongoing edits, anything referencing earlier turns). Escalation *up* (rule 3) is the highest-value delegation; downshifting (rule 2) is optional and only for clean, self-contained tasks.
+3. Never mention the `[ROUTE:*]` / `[BASE:*]` tags to the user unless they ask about routing.
+4. If the user explicitly says "use haiku/sonnet/opus", that overrides everything for that turn.
+5. **Opus is never used for implementation tasks**, even very large ones — those are Sonnet work.
