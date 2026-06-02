@@ -11,6 +11,8 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const path = require('path');
+const os = require('os');
 
 const RANK = { haiku: 1, sonnet: 2, opus: 3 };
 
@@ -22,9 +24,32 @@ function tierOf(modelId) {
   return null;
 }
 
+// Read the model configured in settings files. Used as a turn-1 fallback:
+// on the first prompt the payload omits the model and no assistant turn exists
+// in the transcript yet, so neither live source resolves. Precedence mirrors
+// Claude Code: project local → project → active config dir (CLAUDE_CONFIG_DIR).
+function detectConfiguredTier(data) {
+  const cwd = data.cwd || process.cwd();
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const candidates = [
+    path.join(cwd, '.claude', 'settings.local.json'),
+    path.join(cwd, '.claude', 'settings.json'),
+    path.join(configDir, 'settings.json'),
+  ];
+  for (const f of candidates) {
+    try {
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const t = tierOf(typeof j.model === 'string' ? j.model : null);
+      if (t) return t;
+    } catch (e) { /* missing / unparsable → next candidate */ }
+  }
+  return null;
+}
+
 // Detect the model the session is CURRENTLY running on — treated as the base.
-// Priority: explicit model on the hook payload → last assistant turn in the
-// transcript (reflects /model switches) → null (caller defaults to sonnet).
+// Priority: explicit model on the hook payload (reflects live /model switches)
+// → last assistant turn in the transcript → configured model in settings
+// (turn-1 fallback) → null (caller defaults to sonnet).
 function detectBaseTier(data) {
   const direct = tierOf(data.model || data.model_id || (data.model_info && data.model_info.id));
   if (direct) return direct;
@@ -45,7 +70,8 @@ function detectBaseTier(data) {
       }
     } catch (e) { /* unreadable / locked → fall through */ }
   }
-  return null;
+
+  return detectConfiguredTier(data);
 }
 
 const chunks = [];
