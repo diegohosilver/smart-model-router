@@ -53,11 +53,21 @@ function detectConfiguredTier(data) {
   if (process.env.CLAUDE_CONFIG_DIR) configDirs.push(process.env.CLAUDE_CONFIG_DIR);
   configDirs.push(path.join(os.homedir(), '.claude'));
 
-  const candidates = [
+  const rawCandidates = [
     path.join(cwd, '.claude', 'settings.local.json'),
     path.join(cwd, '.claude', 'settings.json'),
     ...configDirs.map(d => path.join(d, 'settings.json')),
   ];
+  // Dedupe: configDirs often resolve to the same dir via different sources
+  // (__dirname, transcript, CLAUDE_CONFIG_DIR) and differ only by slash style
+  // or case, so normalize before comparing to avoid reading the same file 3×.
+  const seen = new Set();
+  const candidates = rawCandidates.filter(f => {
+    const k = f.replace(/\\/g, '/').toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   for (const f of candidates) {
     try {
       const j = JSON.parse(fs.readFileSync(f, 'utf8'));

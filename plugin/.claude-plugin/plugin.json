@@ -1,7 +1,7 @@
 {
   "name": "smart-model-router",
   "description": "Routes prompts to the most cost-efficient Anthropic model (Haiku/Sonnet/Opus) based on task type and complexity, relative to whichever model the session is currently running on (base-aware).",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "author": {
     "name": "Diego Silvera de Souza",
     "github": "diegohosilver"
