@@ -27,14 +27,28 @@ function tierOf(modelId) {
 // Read the model configured in settings files. Used as a turn-1 fallback:
 // on the first prompt the payload omits the model and no assistant turn exists
 // in the transcript yet, so neither live source resolves. Precedence mirrors
-// Claude Code: project local → project → active config dir (CLAUDE_CONFIG_DIR).
+// Claude Code: project local → project → active config dir.
+//
+// The config dir is derived from transcript_path (which always lives under
+// <configDir>/projects/...), then CLAUDE_CONFIG_DIR, then ~/.claude. Deriving
+// from the transcript is the robust source: the CLAUDE_CONFIG_DIR env var is
+// NOT reliably propagated to the hook subprocess, so a custom config dir
+// (e.g. .claude-personal) would otherwise be missed and base default to sonnet.
 function detectConfiguredTier(data) {
   const cwd = data.cwd || process.cwd();
-  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const configDirs = [];
+  const tp = data.transcript_path;
+  if (tp) {
+    const idx = tp.replace(/\\/g, '/').indexOf('/projects/');
+    if (idx !== -1) configDirs.push(tp.slice(0, idx));
+  }
+  if (process.env.CLAUDE_CONFIG_DIR) configDirs.push(process.env.CLAUDE_CONFIG_DIR);
+  configDirs.push(path.join(os.homedir(), '.claude'));
+
   const candidates = [
     path.join(cwd, '.claude', 'settings.local.json'),
     path.join(cwd, '.claude', 'settings.json'),
-    path.join(configDir, 'settings.json'),
+    ...configDirs.map(d => path.join(d, 'settings.json')),
   ];
   for (const f of candidates) {
     try {
